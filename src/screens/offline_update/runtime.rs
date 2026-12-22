@@ -190,8 +190,14 @@ async fn handle_report_events(report_path: PathBuf, tx: mpsc::Sender<Msg>) {
 async fn read_and_emit_report(path: &Path, tx: &mpsc::Sender<Msg>) {
     match tokio::fs::read_to_string(path).await {
         Ok(content) => match toml::from_str::<UpdateReport>(&content) {
-            Ok(report) => {
+            Ok(report) if report.version == 0 => {
                 let _ = tx.send(Msg::ReportUpdated(report)).await;
+            }
+            Ok(report) => {
+                warn!(
+                    "Unsupported update report version {} (expected 0), skipped",
+                    report.version
+                );
             }
             Err(error) => warn!("Failed to parse update report due to {error}, skipped"),
         },

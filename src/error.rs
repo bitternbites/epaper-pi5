@@ -28,6 +28,8 @@ pub enum Error {
     InvalidHooks(String),
     #[error("upload failed: {0}")]
     UploadFailed(String),
+    #[error("unsupported file version {0} (expected 0)")]
+    UnsupportedVersion(u32),
     #[error("authentication or authorization rejected: {0}")]
     AuthFailed(String),
     #[error("MQTT connection error: {0}")]

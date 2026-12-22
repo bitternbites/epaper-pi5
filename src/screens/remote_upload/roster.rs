@@ -30,6 +30,7 @@ pub struct VehicleRecord {
 pub struct Roster {
     #[serde(skip)]
     path: PathBuf,
+    pub version: u32,
     #[serde(default)]
     pub vehicles: BTreeMap<SerialNumber, VehicleRecord>,
     #[serde(default)]
@@ -47,7 +48,13 @@ impl Roster {
     pub fn try_load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let mut store = match fs::read_to_string(path) {
-            Ok(content) => toml::from_str::<Self>(&content)?,
+            Ok(content) => {
+                let parsed = toml::from_str::<Self>(&content)?;
+                if parsed.version != 0 {
+                    return Err(Error::UnsupportedVersion(parsed.version));
+                }
+                parsed
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(error) => return Err(Error::Io(error)),
         };
@@ -177,10 +184,19 @@ mod tests {
             reason: String::new(),
         });
         roster.try_save().expect("save must succeed");
+        assert!(fs::read_to_string(&path)
+            .expect("read must succeed")
+            .starts_with("version = 0\n"));
         assert_eq!(
             Roster::try_load(&path).expect("reload must succeed"),
             roster
         );
+
+        fs::write(&path, "version = 1\n").expect("write must succeed");
+        assert!(matches!(
+            Roster::try_load(&path),
+            Err(Error::UnsupportedVersion(1))
+        ));
 
         fs::write(&path, "bad = [toml").expect("write must succeed");
         assert!(Roster::try_load(&path).is_err());

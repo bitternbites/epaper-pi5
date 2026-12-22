@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct UpdateReport {
+    pub version: u32,
     pub passed: u32,
     pub failed: u32,
     #[serde(default)]
@@ -174,6 +175,7 @@ mod tests {
 
         let report: UpdateReport = toml::from_str(
             r#"
+version = 0
 passed = 1
 failed = 4
 [[runs]]

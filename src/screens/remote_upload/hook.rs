@@ -14,6 +14,7 @@ use crate::vehicle::{SerialNumber, Vincode};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct HooksConfig {
+    pub version: u32,
     #[serde(default)]
     pub uploads: Vec<UploadHookSpec>,
 }
@@ -71,6 +72,9 @@ pub fn load_hooks(
     allowed_vehicles: &[SerialNumber],
 ) -> Result<HooksConfig> {
     let config: HooksConfig = toml::from_str(&fs::read_to_string(path.as_ref())?)?;
+    if config.version != 0 {
+        return Err(Error::UnsupportedVersion(config.version));
+    }
     let allowed: BTreeSet<SerialNumber> = allowed_vehicles.iter().copied().collect();
     let mut seen = BTreeSet::new();
     for spec in &config.uploads {
@@ -112,10 +116,16 @@ mod tests {
         fs::write(
             &hooks,
             format!(
-                "[[uploads]]\nsn = \"{sn99}\"\nvin = \"{vin2}\"\nsince = \"2026-12-19T00:00:00Z\"\nuntil = \"2026-12-19T06:00:00Z\"\n"
+                "version = 0\n[[uploads]]\nsn = \"{sn99}\"\nvin = \"{vin2}\"\nsince = \"2026-12-19T00:00:00Z\"\nuntil = \"2026-12-19T06:00:00Z\"\n"
             ),
         )
         .expect("write must succeed");
         assert!(load_hooks(&hooks, &[sn1]).is_err());
+
+        fs::write(&hooks, "version = 1\n").expect("write must succeed");
+        assert!(matches!(
+            load_hooks(&hooks, &[sn1]),
+            Err(Error::UnsupportedVersion(1))
+        ));
     }
 }

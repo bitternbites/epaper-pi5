@@ -19,7 +19,7 @@ use epaper_status::screens::remote_upload::hook::default_log_dirs;
 use epaper_status::screens::remote_upload::schema::{
     build_upload_payload, parse_inbound_message, topic_upload_req, InboundEvent, LogDir,
 };
-use epaper_status::screens::remote_upload::sigv4::{sign_iot_wss_url, AwsCredentials};
+use epaper_status::screens::remote_upload::sigv4::AwsCredentials;
 use epaper_status::screens::remote_upload::transport::{AwsIotWsSession, IncomingPublish};
 use epaper_status::vehicle::{SerialNumber, Vincode};
 
@@ -87,16 +87,16 @@ async fn run(cli: Args) -> Result<()> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| format!("epaper-hook-{}", &Uuid::new_v4().simple().to_string()[..8]));
 
-    let url = sign_iot_wss_url(
-        &cli.aws_endpoint,
-        &cli.aws_region,
-        &creds,
-        OffsetDateTime::now_utc(),
-    );
     let (incoming_tx, mut incoming_rx) = mpsc::channel::<IncomingPublish>(64);
     info!("Connecting to AWS IoT endpoint {}", cli.aws_endpoint);
-    let (mut session, mut poller) =
-        AwsIotWsSession::connect(url, aws_mqtt_client, incoming_tx).await?;
+    let (mut session, mut poller) = AwsIotWsSession::connect(
+        cli.aws_endpoint,
+        cli.aws_region,
+        aws_mqtt_client,
+        creds,
+        incoming_tx,
+    )
+    .await?;
 
     let filter = format!("{}/iov/remote-upload/vres/#", cli.sn);
     session.subscribe_batch(vec![filter], &mut poller).await?;

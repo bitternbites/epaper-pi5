@@ -19,7 +19,7 @@ use crate::screens::remote_upload::actor::{Actor, VehicleEvent};
 use crate::screens::remote_upload::hook::{HookRecord, UploadHookSpec};
 use crate::screens::remote_upload::roster::Roster;
 use crate::screens::remote_upload::schema::{build_subscribe_batches, parse_inbound_message};
-use crate::screens::remote_upload::sigv4::{sign_iot_wss_url, AwsCredentials};
+use crate::screens::remote_upload::sigv4::AwsCredentials;
 use crate::screens::remote_upload::transport::{AwsIotPublisher, AwsIotWsSession, IncomingPublish};
 use crate::screens::remote_upload::{view, ConnState, Model, OnlineState, VehicleState};
 use crate::vehicle::{SerialNumber, Vincode};
@@ -192,17 +192,17 @@ async fn handle_mqtt_connection(
     };
     let mut backoff = RECONNECT_INITIAL_COOLDOWN;
     loop {
-        let url = sign_iot_wss_url(
-            &aws_endpoint,
-            &aws_region,
-            &creds,
-            OffsetDateTime::now_utc(),
-        );
         info!("Connecting to AWS IoT MQTT WebSocket");
 
         let (publisher, mut poller) = match async {
-            let (mut session, mut poller) =
-                AwsIotWsSession::connect(url, aws_mqtt_client.clone(), incoming_tx.clone()).await?;
+            let (mut session, mut poller) = AwsIotWsSession::connect(
+                aws_endpoint.clone(),
+                aws_region.clone(),
+                aws_mqtt_client.clone(),
+                creds.clone(),
+                incoming_tx.clone(),
+            )
+            .await?;
             for batch in &batches {
                 session.subscribe_batch(batch.clone(), &mut poller).await?;
             }

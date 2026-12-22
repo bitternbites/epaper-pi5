@@ -1,6 +1,6 @@
 //! MQTT 3.1.1 over AWS IoT WebSocket transport (`rumqttc`).
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use rumqttc::{
     AsyncClient, ConnectReturnCode, ConnectionError, Event, EventLoop, MqttOptions, Packet, QoS,
@@ -13,6 +13,7 @@ use tokio::time::Instant;
 use tracing::{error, warn};
 
 use crate::error::{Error, Result};
+use crate::screens::remote_upload::sigv4::{sign_iot_wss_url, AwsCredentials};
 
 const KEEP_ALIVE_PERIOD: Duration = Duration::from_secs(30);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -75,12 +76,26 @@ pub struct AwsIotWsSession {
 
 impl AwsIotWsSession {
     pub async fn connect(
-        url: String,
+        host: String,
+        region: String,
         client_id: String,
+        creds: AwsCredentials,
         publish_tx: mpsc::Sender<IncomingPublish>,
     ) -> Result<(Self, PollerGuard)> {
-        let mut opts = MqttOptions::new(client_id, url, 443);
+        let mut opts = MqttOptions::new(client_id, format!("wss://{host}/mqtt"), 443);
         opts.set_transport(Transport::wss_with_default_config());
+        opts.set_request_modifier(move |mut req| {
+            let host = host.clone();
+            let region = region.clone();
+            let creds = creds.clone();
+            async move {
+                let signed = sign_iot_wss_url(&host, &region, &creds, SystemTime::now());
+                *req.uri_mut() = signed
+                    .parse()
+                    .expect("signed SigV4 URL must be a valid URI");
+                req
+            }
+        });
         opts.set_keep_alive(KEEP_ALIVE_PERIOD);
         opts.set_clean_session(true);
         opts.set_max_packet_size(MAX_PACKET_SIZE, MAX_PACKET_SIZE);

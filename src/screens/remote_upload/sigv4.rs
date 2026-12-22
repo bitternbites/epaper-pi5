@@ -1,20 +1,22 @@
-//! AWS IoT Core WebSocket SigV4 URL signing (`iotdevicegateway`; token appended after signing).
+//! AWS IoT Core WebSocket SigV4 URL presigning (`iotdevicegateway`, 300s expiry;
+//! session token appended after signing).
 
-use hmac::{Hmac, Mac};
+use std::time::{Duration, SystemTime};
+
+use aws_credential_types::Credentials;
+use aws_sigv4::http_request::{
+    sign, SignableBody, SignableRequest, SignatureLocation, SigningSettings,
+};
+use aws_sigv4::sign::v4;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
-use sha2::{Digest, Sha256};
-use time::{OffsetDateTime, UtcOffset};
 
 const SERVICE: &str = "iotdevicegateway";
-const ALGORITHM: &str = "AWS4-HMAC-SHA256";
-const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const PRESIGN_EXPIRES: Duration = Duration::from_secs(300);
 const AWS_ENCODE: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')
     .remove(b'_')
     .remove(b'~');
-
-type HmacSha256 = Hmac<Sha256>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AwsCredentials {
@@ -43,42 +45,50 @@ pub fn sign_iot_wss_url(
     host: &str,
     region: &str,
     creds: &AwsCredentials,
-    now: OffsetDateTime,
+    now: SystemTime,
 ) -> String {
-    let utc = now.to_offset(UtcOffset::UTC);
-    let date = format!(
-        "{:04}{:02}{:02}",
-        utc.year(),
-        u8::from(utc.month()),
-        utc.day()
-    );
-    let amz_date = format!(
-        "{date}T{:02}{:02}{:02}Z",
-        utc.hour(),
-        utc.minute(),
-        utc.second()
-    );
-    let scope = format!("{date}/{region}/{SERVICE}/aws4_request");
-    let cred =
-        utf8_percent_encode(&format!("{}/{scope}", creds.access_key_id), AWS_ENCODE).to_string();
+    // AWS IoT Core requires X-Amz-Security-Token to be appended AFTER signing.
+    let identity = Credentials::new(
+        creds.access_key_id.clone(),
+        creds.secret_access_key.clone(),
+        None,
+        None,
+        "env",
+    )
+    .into();
 
-    let query = format!("X-Amz-Algorithm={ALGORITHM}&X-Amz-Credential={cred}&X-Amz-Date={amz_date}&X-Amz-SignedHeaders=host");
-    let canonical = format!("GET\n/mqtt\n{query}\nhost:{host}\n\nhost\n{EMPTY_SHA256}");
-    let to_sign = format!(
-        "{ALGORITHM}\n{amz_date}\n{scope}\n{}",
-        hex::encode(Sha256::digest(canonical.as_bytes()))
-    );
+    let mut settings = SigningSettings::default();
+    settings.signature_location = SignatureLocation::QueryParams;
+    settings.expires_in = Some(PRESIGN_EXPIRES);
 
-    let k_date = hmac_sha256(
-        format!("AWS4{}", creds.secret_access_key).as_bytes(),
-        date.as_bytes(),
-    );
-    let k_reg = hmac_sha256(&k_date, region.as_bytes());
-    let k_svc = hmac_sha256(&k_reg, SERVICE.as_bytes());
-    let key = hmac_sha256(&k_svc, b"aws4_request");
-    let sig = hex::encode(hmac_sha256(&key, to_sign.as_bytes()));
+    let params = v4::SigningParams::builder()
+        .identity(&identity)
+        .region(region)
+        .name(SERVICE)
+        .time(now)
+        .settings(settings)
+        .build()
+        .expect("SigV4 signing params must be valid")
+        .into();
 
-    let mut url = format!("wss://{host}/mqtt?{query}&X-Amz-Signature={sig}");
+    let mut req = http::Request::builder()
+        .method("GET")
+        .uri(format!("wss://{host}/mqtt"))
+        .body(())
+        .expect("MQTT WebSocket URI must be valid");
+    let signable = SignableRequest::new(
+        "GET",
+        req.uri().to_string(),
+        std::iter::empty(),
+        SignableBody::Bytes(&[]),
+    )
+    .expect("signable request must be valid");
+    let (instructions, _) = sign(signable, &params)
+        .expect("SigV4 signing must succeed")
+        .into_parts();
+    instructions.apply_to_request_http1x(&mut req);
+
+    let mut url = req.uri().to_string();
     if let Some(token) = &creds.session_token {
         url.push_str("&X-Amz-Security-Token=");
         url.push_str(&utf8_percent_encode(token, AWS_ENCODE).to_string());
@@ -86,24 +96,18 @@ pub fn sign_iot_wss_url(
     url
 }
 
-fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC must accept keys of any size");
-    mac.update(data);
-    mac.finalize().into_bytes().into()
-}
-
 #[cfg(test)]
 mod tests {
-    use time::macros::datetime;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;
 
     #[test]
     fn sigv4_excludes_session_token_from_signature_and_appends_after() {
-        let now = datetime!(2026-12-19 06:00:00 UTC);
+        let now = UNIX_EPOCH + Duration::from_secs(1_797_660_000);
         let base = AwsCredentials {
-            access_key_id: "AKIA".into(),
-            secret_access_key: "SECRET".into(),
+            access_key_id: "TEST_KEY_ID".into(),
+            secret_access_key: "TEST_SECRET_VALUE".into(),
             session_token: None,
         };
         let with_tok = AwsCredentials {
@@ -124,7 +128,9 @@ mod tests {
             now,
         );
         assert!(u1.starts_with("wss://ex.iot.ap-northeast-1.amazonaws.com/mqtt?"));
-        assert!(!u1.contains("X-Amz-Expires") && !u1.contains("X-Amz-Security-Token"));
+        assert!(u1.contains("X-Amz-Expires=300"));
+        assert!(u1.contains("iotdevicegateway"));
+        assert!(!u1.contains("X-Amz-Security-Token"));
         assert!(u2.starts_with(&u1));
         assert!(u2.ends_with("&X-Amz-Security-Token=tok%2Ba%2Fb%3D%3D"));
     }

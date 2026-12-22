@@ -20,6 +20,8 @@ const REMOTE_UPLOAD_GRID: Grid<5> = Grid::parse(
     FRAME_WIDTH,
     FRAME_HEIGHT,
 );
+const ROWS_PER_COL: usize = 4;
+const ROW_PITCH: u16 = 20;
 
 // 13x10 4-bar signal icons (bit 12 = leftmost pixel).
 const SIGNAL_ONLINE: [u16; 10] = [
@@ -57,23 +59,40 @@ pub fn view(model: &Model) -> Frame {
         .filter_map(|sn| model.vehicles.get(sn))
         .collect();
     let total = ordered.len();
-    for (idx, v) in ordered
-        .iter()
-        .take(if total > 10 { 9 } else { total })
-        .enumerate()
-    {
-        let (col, row) = if idx < 5 {
-            (left, idx)
+    let max_slots = ROWS_PER_COL * 2;
+    let shown = if total > max_slots {
+        max_slots - 1
+    } else {
+        total
+    };
+    let grid_rows = if total <= ROWS_PER_COL {
+        total.max(1)
+    } else {
+        ROWS_PER_COL
+    };
+    let block_h = ((grid_rows - 1) as u16) * ROW_PITCH + 10;
+    let start_y = left.y + left.height.saturating_sub(block_h) / 2;
+
+    for (idx, v) in ordered.iter().take(shown).enumerate() {
+        let (x0, row) = if idx < ROWS_PER_COL {
+            (17u16, idx)
         } else {
-            (right, idx - 5)
+            (135u16, idx - ROWS_PER_COL)
         };
-        draw_vehicle_row(&mut frame, col, row, v);
+        draw_vehicle_row(&mut frame, x0, start_y + (row as u16) * ROW_PITCH, v);
     }
-    if total > 10 {
+    if total <= ROWS_PER_COL {
+        let center = Point::new(184, i32::from(right.y + right.height / 2));
+        let car = icons::size18px::transport::Car::new(BinaryColor::On);
+        let _ = Image::with_center(&car, center).draw(&mut frame);
+    } else if total > max_slots {
         let style = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
         let _ = Text::with_baseline(
-            &format!("MORE +{}", total - 9),
-            Point::new(i32::from(right.x + 12), i32::from(right.y + 8 + 4 * 17)),
+            &format!("MORE +{}", total - shown),
+            Point::new(
+                141,
+                i32::from(start_y + ((ROWS_PER_COL - 1) as u16) * ROW_PITCH),
+            ),
             style,
             Baseline::Top,
         )
@@ -113,24 +132,22 @@ pub fn view(model: &Model) -> Frame {
     frame
 }
 
-fn draw_vehicle_row(frame: &mut Frame, col: Rect, row_idx: usize, v: &VehicleState) {
-    let (x0, y) = (col.x + 6, col.y + 8 + (row_idx as u16) * 17);
-    if v.authorized_hook.is_some() {
-        let _ = Rectangle::new(Point::new(i32::from(x0), i32::from(y + 3)), Size::new(3, 3))
-            .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
-            .draw(frame);
+fn status_label(v: &VehicleState) -> &'static str {
+    match (&v.authorized_hook, &v.upload) {
+        (Some(_), Some(r)) => match r.status {
+            HookStatus::Pending => "PEND",
+            HookStatus::Accepted => "RUN",
+            HookStatus::Completed => "DONE",
+            HookStatus::Failed => "FAIL",
+            HookStatus::Waiting => "WAIT",
+        },
+        (Some(_), None) => "--",
+        (None, _) => "IDLE",
     }
-    let normal = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
-    let bold = MonoTextStyle::new(&FONT_6X13_BOLD, BinaryColor::On);
-    let _ = Text::with_baseline(
-        &v.sn.as_str()[SN_LEN - 8..],
-        Point::new(i32::from(x0 + 6), i32::from(y)),
-        normal,
-        Baseline::Top,
-    )
-    .draw(frame);
+}
 
-    let icon = match v.online {
+fn draw_signal_icon(frame: &mut Frame, x: u16, y: u16, online: OnlineState) {
+    let icon = match online {
         OnlineState::Online => &SIGNAL_ONLINE,
         OnlineState::Offline => &SIGNAL_OFFLINE,
         OnlineState::Unknown => &SIGNAL_PROBING,
@@ -138,29 +155,30 @@ fn draw_vehicle_row(frame: &mut Frame, col: Rect, row_idx: usize, v: &VehicleSta
     for (r, &bits) in icon.iter().enumerate() {
         for c in 0..13u16 {
             if (bits & (1u16 << (12 - c))) != 0 {
-                frame.set_pixel(x0 + 57 + c, y + (r as u16), true);
+                frame.set_pixel(x + c, y + (r as u16), true);
             }
         }
     }
+}
 
-    let (label, is_bold) = match (&v.authorized_hook, &v.upload) {
-        (Some(_), Some(r)) => match r.status {
-            HookStatus::Pending => ("PEND", false),
-            HookStatus::Accepted => ("RUN", false),
-            HookStatus::Completed => ("DONE", true),
-            HookStatus::Failed => ("FAIL", true),
-            HookStatus::Waiting => ("WAIT", false),
-        },
-        _ => ("--", false),
-    };
-    let (style, sy) = if is_bold {
-        (bold, y.saturating_sub(2))
-    } else {
-        (normal, y)
-    };
+fn draw_vehicle_row(frame: &mut Frame, x0: u16, y: u16, v: &VehicleState) {
+    if v.authorized_hook.is_some() {
+        let _ = Rectangle::new(Point::new(i32::from(x0), i32::from(y + 3)), Size::new(3, 3))
+            .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
+            .draw(frame);
+    }
+    let style = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
     let _ = Text::with_baseline(
-        label,
-        Point::new(i32::from(x0 + 74), i32::from(sy)),
+        &v.sn.as_str()[SN_LEN - 8..],
+        Point::new(i32::from(x0 + 6), i32::from(y)),
+        style,
+        Baseline::Top,
+    )
+    .draw(frame);
+    draw_signal_icon(frame, x0 + 57, y, v.online);
+    let _ = Text::with_baseline(
+        status_label(v),
+        Point::new(i32::from(x0 + 74), i32::from(y)),
         style,
         Baseline::Top,
     )

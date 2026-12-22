@@ -1,0 +1,6 @@
+/target
+local.mk
+hooks.toml
+roster.toml
+.env
+tests/fixtures/*.pbm.new

@@ -31,9 +31,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
     about = "Trigger a single-vehicle FDC-IoV s3Upload hook immediately"
 )]
 struct Args {
-    #[arg(long, env = "AWS_IOT_ENDPOINT")]
+    #[arg(long, default_value = "data.iot.cloud.foxtronev.com")]
     aws_endpoint: String,
-    #[arg(long, env = "AWS_REGION", default_value = "ap-northeast-1")]
+    #[arg(long, default_value = "ap-northeast-1")]
     aws_region: String,
     #[arg(long)]
     aws_mqtt_client: Option<String>,

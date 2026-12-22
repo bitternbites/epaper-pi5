@@ -45,11 +45,11 @@ struct OfflineUpdateArgs {
 
 #[derive(Debug, clap::Args)]
 struct RemoteUploadArgs {
-    #[arg(long, env = "AWS_IOT_ENDPOINT")]
+    #[arg(long, default_value = "data.iot.cloud.foxtronev.com")]
     aws_endpoint: String,
-    #[arg(long, env = "AWS_REGION", default_value = "ap-northeast-1")]
+    #[arg(long, default_value = "ap-northeast-1")]
     aws_region: String,
-    #[arg(long, env = "AWS_IOT_CLIENT_ID")]
+    #[arg(long, default_value = "infra-ops-rcs-user-Reginald.ck.hung")]
     aws_mqtt_client: String,
     #[arg(long = "vehicle", required = true)]
     vehicles: Vec<SerialNumber>,

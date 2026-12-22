@@ -7,7 +7,7 @@ rust-version = "1.85"
 
 [dependencies]
 time = { version = "0.3", features = ["formatting", "parsing", "serde-well-known"] }
-clap = { version = "4", features = ["derive", "env"] }
+clap = { version = "4", features = ["derive"] }
 embedded-graphics = "0.8"
 futures-util = "0.3"
 gpiocdev = "0.7"
